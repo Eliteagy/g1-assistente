@@ -78,9 +78,66 @@ def _child_pids(root: int) -> set[int]:
 
 def _place(hwnd: int, rect: tuple[int, int, int, int], top: bool = True):
     x, y, w, h = rect
+    if hwnd in _saved_styles and _g1_hwnd():
+        top = False           # owned by G1: stays above it without covering other apps
     u32.ShowWindow(hwnd, 9)  # SW_RESTORE
     u32.SetWindowPos(hwnd, HWND_TOPMOST if top else HWND_NOTOPMOST, x, y, w, h, SWP_SHOWWINDOW)
     u32.SetForegroundWindow(hwnd)
+
+
+# ── "inside G1": borderless, no taskbar button, owned by the G1 window ─────────
+GWL_STYLE, GWL_EXSTYLE, GWL_HWNDPARENT = -16, -20, -8
+WS_CAPTION, WS_THICKFRAME = 0x00C00000, 0x00040000
+WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = 0x00000080, 0x00040000
+_saved_styles: dict[int, tuple[int, int]] = {}
+
+
+def _g1_hwnd() -> int:
+    hs = _windows_of({os.getpid()}, "G1")
+    return hs[0] if hs else 0
+
+
+def _embed(hwnd: int) -> None:
+    """Make an outside window look like part of G1: strip its frame, drop it
+    from the taskbar and let the G1 window own it (it stays just above G1)."""
+    try:
+        u32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        u32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+        u32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        st, ex = u32.GetWindowLongPtrW(hwnd, GWL_STYLE), u32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        _saved_styles.setdefault(hwnd, (st, ex))
+        u32.ShowWindow(hwnd, 0)   # the taskbar only notices EX-style changes on a hidden window
+        u32.SetWindowLongPtrW(hwnd, GWL_STYLE, st & ~(WS_CAPTION | WS_THICKFRAME))
+        u32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
+        owner = _g1_hwnd()
+        if owner:
+            u32.SetWindowLongPtrW(hwnd, GWL_HWNDPARENT, owner)
+        u32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)  # FRAMECHANGED
+    except Exception as e:
+        print(f"[Panel] embed failed: {e}")
+
+
+def _unembed(hwnd: int) -> None:
+    saved = _saved_styles.pop(hwnd, None)
+    if not saved:
+        return
+    try:
+        u32.ShowWindow(hwnd, 0)
+        u32.SetWindowLongPtrW(hwnd, GWL_HWNDPARENT, 0)
+        u32.SetWindowLongPtrW(hwnd, GWL_STYLE, saved[0])
+        u32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, saved[1])
+        u32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0020 | 0x0040)
+    except Exception as e:
+        print(f"[Panel] unembed failed: {e}")
+
+
+def current_rect():
+    """Screen rect of the panel the hands should drive: dashboard first, else page."""
+    for k in ("dashboard", "page"):
+        st = _state.get(k)
+        if st and st.get("rect"):
+            return st["rect"]
+    return None
 
 
 class _Worker:
@@ -182,6 +239,7 @@ def open_page(url: str, side: str = "right") -> str:
         if not hwnd:
             return "O Brave abriu, mas não encontrei a janela."
         _state["page"] = {"proc": proc, "hwnd": hwnd, "rect": rect, "side": side}
+        _embed(hwnd)
         _place(hwnd, rect)
     _frame(rect, _label(url))
     return f"Abri {_label(url)} à {'esquerda' if side == 'left' else 'direita'}."
@@ -216,6 +274,7 @@ def open_dashboard(screen: str = "") -> str:
         note = " Está aberta sem controlo: fecha-a e diz outra vez 'abre a dashboard' para eu a poder comandar."
     hwnd = hs[0]
     _state["dashboard"] = {"hwnd": hwnd, "rect": rect}
+    _embed(hwnd)
     _place(hwnd, rect)
     if screen and _port_open(ECO_PORT):
         try:
@@ -307,6 +366,7 @@ def close(which: str = "page") -> str:
         except Exception:
             pass
     else:
+        _unembed(st["hwnd"])
         try:
             u32.SetWindowPos(st["hwnd"], HWND_NOTOPMOST, 0, 0, 0, 0, 0x0001 | 0x0002)
         except Exception:

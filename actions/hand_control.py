@@ -9,6 +9,11 @@ MediaPipe HandLandmarker (local, models/hand_landmarker.task) tracks one hand:
   thumb + middle pinch  -> right click
   index + middle up     -> scroll (move the hand up/down)
   fist                  -> pause (cursor stays put)
+  two hands, both pinched: spread/close -> zoom the page in/out (Ctrl+wheel),
+                           move both together -> pan the page (wheel / shift-wheel)
+
+Only works while G1 is transformed (full screen). With a dashboard or page panel
+open, the grid maps to that panel only, so the hand never leaves it.
 
 The G1 window shows the camera with the hand skeleton while the mode is on.
 Nothing leaves the PC.
@@ -84,6 +89,21 @@ class _Mouse:
         else:
             self.p.scroll(int(clicks))
 
+    def hscroll(self, clicks):
+        if IS_WIN:
+            self._ev(0x1000, int(clicks * 120) & 0xFFFFFFFF)
+        else:
+            self.p.hscroll(int(clicks))
+
+    def zoom(self, steps):
+        """Ctrl + wheel: zooms the page under the cursor in browsers and most apps."""
+        if IS_WIN:
+            self.u.keybd_event(0x11, 0, 0, 0)
+            self._ev(0x0800, int(steps * 120) & 0xFFFFFFFF)
+            self.u.keybd_event(0x11, 0, 2, 0)
+        else:
+            self.p.hotkey("command", "+" if steps > 0 else "-")
+
 
 def _d(a, b):
     return math.hypot(a.x - b.x, a.y - b.y)
@@ -114,7 +134,7 @@ def _run(ui):
 
     lmk = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=str(MODEL)),
-        running_mode=vision.RunningMode.VIDEO, num_hands=1,
+        running_mode=vision.RunningMode.VIDEO, num_hands=2,
         min_hand_detection_confidence=0.6, min_hand_presence_confidence=0.5, min_tracking_confidence=0.5))
 
     # the plain camera preview holds the device: release it first
@@ -134,6 +154,19 @@ def _run(ui):
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 540)
 
     mouse = _Mouse()
+
+    def area():
+        """Screen rect the grid drives: the open panel in transform mode, else the screen."""
+        try:
+            from webui import panel as _panel
+            r = _panel.current_rect()
+            if r:
+                return r
+        except Exception:
+            pass
+        return (0, 0, mouse.W, mouse.H)
+
+    two = None            # two-hand gesture state: {"d": distance, "c": (x, y)}
     sx = sy = None
     pinching = dragging = False
     pinch_t = 0.0
@@ -157,9 +190,51 @@ def _run(ui):
             ts = int((time.monotonic() - t0) * 1000)
             res = lmk.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
             label = "sem mão"
+            if ui is not None and getattr(ui, "view", "transform") != "transform":
+                _state["on"] = False          # left the expanded mode: hands off
+                break
 
-            if res.hand_landmarks:
-                lm = res.hand_landmarks[0]
+            hands = res.hand_landmarks or []
+            both = len(hands) == 2 and all(_d(h_[4], h_[8]) / (_d(h_[0], h_[9]) or 1e-3) < PINCH_OFF for h_ in hands)
+            if both:
+                # two pinches: distance between them = zoom, their midpoint = pan
+                if pinching or dragging:
+                    mouse.up(); pinching = dragging = False
+                a_, b_ = hands[0], hands[1]
+                pa = ((a_[4].x + a_[8].x) / 2, (a_[4].y + a_[8].y) / 2)
+                pb = ((b_[4].x + b_[8].x) / 2, (b_[4].y + b_[8].y) / 2)
+                d = math.hypot(pa[0] - pb[0], pa[1] - pb[1])
+                c = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
+                label = "zoom / mover"
+                if two is None:
+                    two = {"d": d, "c": c, "t": 0.0}
+                else:
+                    now_ = time.monotonic()
+                    dd = d - two["d"]
+                    if abs(dd) > 0.08 and now_ - two["t"] > 0.25:
+                        mouse.zoom(1 if dd > 0 else -1)
+                        label = "zoom +" if dd > 0 else "zoom -"
+                        two["d"], two["t"] = d, now_
+                        two["c"] = c
+                    else:
+                        dx, dy = (c[0] - two["c"][0]) * 30, (c[1] - two["c"][1]) * 30
+                        if abs(dy) >= 1:      # hands up -> content up (scroll down)
+                            mouse.scroll(round(dy))
+                            two["c"] = (two["c"][0], c[1])
+                        if abs(dx) >= 1:
+                            mouse.hscroll(round(-dx))
+                            two["c"] = (c[0], two["c"][1])
+                for h_ in hands:
+                    for i_ in (4, 8):
+                        cv2.circle(frame, (int(h_[i_].x * w), int(h_[i_].y * h)), 8, (60, 170, 255), -1, cv2.LINE_AA)
+                cv2.line(frame, (int(pa[0] * w), int(pa[1] * h)), (int(pb[0] * w), int(pb[1] * h)),
+                         (60, 200, 255), 2, cv2.LINE_AA)
+                hands = []            # skip the one-hand logic this frame
+            else:
+                two = None
+
+            if hands:
+                lm = hands[0]
                 size = _d(lm[0], lm[9]) or 1e-3
                 idx_up, mid_up = _up(lm, 8, 6), _up(lm, 12, 10)
                 ring_up, pinky_up = _up(lm, 16, 14), _up(lm, 20, 18)
@@ -189,7 +264,9 @@ def _run(ui):
                     # cursor follows the index tip inside BOX
                     bx = (lm[8].x - BOX[0]) / (BOX[2] - BOX[0])
                     by = (lm[8].y - BOX[1]) / (BOX[3] - BOX[1])
-                    tx, ty = bx * mouse.W, by * mouse.H
+                    ax, ay, aw, ah = area()
+                    bx, by = max(0.0, min(1.0, bx)), max(0.0, min(1.0, by))
+                    tx, ty = ax + bx * aw, ay + by * ah
                     if sx is None:
                         sx, sy = tx, ty
                     # adaptive smoothing: slow moves are steady, fast moves follow
@@ -230,7 +307,7 @@ def _run(ui):
                 for i, p in enumerate(pts):
                     cv2.circle(frame, p, 6 if i in (4, 8, 12) else 3,
                                (60, 170, 255) if i in (4, 8, 12) else (255, 230, 180), -1, cv2.LINE_AA)
-            else:
+            elif not both:
                 if dragging or pinching:
                     mouse.up()
                 dragging = pinching = rpinch = False
@@ -283,6 +360,9 @@ def hand_mode(parameters: dict | None = None, player=None) -> str:
     if isinstance(on, str):
         on = on.strip().lower() not in ("false", "0", "off", "desliga", "desativa", "no")
     if on:
+        if player is not None and getattr(player, "view", "transform") != "transform":
+            return ("O modo câmara só funciona com a G1 transformada. Diz 'G1, transforma' primeiro "
+                    "(não ativei nada).")
         if _state["on"]:
             return "O modo câmara já está ativo."
         _state["on"] = True
@@ -291,7 +371,7 @@ def hand_mode(parameters: dict | None = None, player=None) -> str:
         t.start()
         return ("Modo câmara ativo. Dedo indicador mexe o rato, pinça polegar+indicador clica "
                 "(segura para arrastar), polegar+médio é clique direito, dois dedos levantados fazem scroll, "
-                "punho fechado pausa.")
+                "punho fechado pausa. Duas mãos em pinça: afastar faz zoom, aproximar tira zoom, mexer as duas move a página.")
     if not _state["on"]:
         return "O modo câmara já estava desligado."
     _state["on"] = False
