@@ -37,8 +37,10 @@ def _model():
         if _shared_model is None:
             os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
             from faster_whisper import WhisperModel
+            # local_files_only once downloaded: no network check that can hang start-up
             _shared_model = WhisperModel(MODEL_SIZE, device="cpu", compute_type="int8",
-                                         download_root=str(MODEL_DIR), cpu_threads=2)
+                                         download_root=str(MODEL_DIR), cpu_threads=2,
+                                         local_files_only=is_ready())
         return _shared_model
 
 
@@ -109,17 +111,10 @@ class WakeWordDetector:
     def start(self) -> bool:
         if self._running:
             return True
-        try:
-            _model()
-        except Exception as e:
-            self._logger(f"Wake word: could not load model — {e}")
-            self._notify("Wake word unavailable — use the WAKE NOW button.")
-            return False
+        # Load the model on the detector thread so the caller (the asyncio loop) never blocks.
         self._running = True
-        self._ready = True
         self._thread = threading.Thread(target=self._loop, daemon=True, name="WakeWordThread")
         self._thread.start()
-        self._logger("Wake word: listening for 'Ei G1'.")
         return True
 
     def stop(self) -> None:
@@ -175,7 +170,15 @@ class WakeWordDetector:
 
     def _loop(self) -> None:
         import numpy as np
-        m = _model()
+        try:
+            m = _model()
+        except Exception as e:
+            self._running = False
+            self._logger(f"Wake word: could not load model — {e}")
+            self._notify("Wake word unavailable — use the WAKE NOW button.")
+            return
+        self._ready = True
+        self._logger("Wake word: listening for 'Ei G1'.")
         while self._running:
             try:
                 audio = self._queue.get()

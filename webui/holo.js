@@ -110,7 +110,7 @@
       this.yaw += (this.tyaw * 0.6 + Math.sin(t * 0.4) * 0.15 - this.yaw) * 0.05;
       this.cx += (this.tcx - this.cx) * 0.08;
       this.sz += (this.small - this.sz) * 0.08;
-      const p = Math.min(1, (now - this.born) / 2600);
+      const p = Math.min(1, (now - this.born) / 3600);
       this.progress = p; if (this.onProgress) this.onProgress(p);
 
       const S = Math.min(W * 0.19, Hh * 0.25) * this.sz;
@@ -122,8 +122,10 @@
       c.globalCompositeOperation = 'lighter';
       c.lineCap = 'round';
 
-      // reveal from the bottom up
-      const revealY = 1.7 - p * 3.15;
+      // assemble from the centre outwards; the front is a band of dots
+      const ep = Math.pow(p, 1.25);
+      const RC = [0, 0.35], R = ep * 3.3;           // centre (neck) and radius, figure units
+      const revealY = -99;
       const sil = new Path2D();
       OUTLINE.forEach(([x, y], i) => i ? sil.lineTo(X(x, 0.6), Y(y)) : sil.moveTo(X(x, 0.6), Y(y)));
       sil.closePath();
@@ -132,7 +134,7 @@
       const fadeG = (a) => { const fg = c.createLinearGradient(0, Y(0.9), 0, Y(1.66)); fg.addColorStop(0, a); fg.addColorStop(1, 'rgba(60,150,255,0)'); return fg; };
 
       c.save();
-      c.beginPath(); c.rect(0, Y(revealY), W, Hh); c.clip();
+      if (p < 1) { c.beginPath(); c.arc(X(RC[0]), Y(RC[1]), Math.max(0.001, R * S), 0, Math.PI * 2); c.clip(); }
 
       // chest light glow
       const chx = X(CHEST[0], 0.3), chy = Y(CHEST[1]);
@@ -205,13 +207,28 @@
       }
       c.restore(); // reveal clip
 
+      // dotted assembly front: sparks inside the figure along the growing circle
+      if (p < 1) {
+        const rr = Math.random;
+        for (let i = 0; i < 2600; i++) {
+          const a = rr() * Math.PI * 2, rad = R + (rr() - 0.65) * 0.32;
+          const x = RC[0] + Math.cos(a) * rad, y = RC[1] + Math.sin(a) * rad;
+          const px = X(x, 0.6), py = Y(y);
+          if (!c.isPointInPath(sil, px * d, py * d)) continue;
+          const k = 1 - Math.abs(rad - R) / 0.3;
+          c.fillStyle = rr() < 0.25 ? `rgba(255,190,90,${k})` : `rgba(140,210,255,${k})`;
+          const sz = 1 + rr() * 2;
+          c.fillRect(px, py, sz, sz);
+        }
+      }
+
       // dust
       const r = Math.random;
       for (let i = 0; i < this.parts.length; i++) {
         const q = this.parts[i];
         q.x += q.vx * (1 + this.lvl * 1.5); q.y += q.vy * (1 + this.lvl * 1.5); q.life -= q.d;
         if (q.life <= 0) { this.parts[i] = this._spawn(r, false); continue; }
-        if (q.y < revealY) continue;
+        if (p < 1 && Math.hypot(q.x - RC[0], q.y - RC[1]) > R + 0.15) continue;
         const a = Math.min(1, q.life * 1.4);
         c.fillStyle = `rgba(120,200,255,${a})`;
         c.fillRect(X(q.x, 0.6), Y(q.y), q.s, q.s);
