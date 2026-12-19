@@ -1,0 +1,63 @@
+# ── Secrets & Credentials ──────────────────────────────────────────
+config/api_keys.json
+config/certs/
+config/whatsapp_web/
+**/token*.json
+**/client_secret*.json
+*credentials*.json
+.env
+.env.*
+
+# ── Personal Data & Storage ────────────────────────────────────────
+memory/long_term.json
+memory/*.db
+memory/drone_reports/
+
+# ── Python Build & Cache ───────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# ── Virtual Environments ───────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ── IDEs & System Files ────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Runtime Logs & Downloads ───────────────────────────────────────
+*.log
+logs/
+downloads/
+screenshots/
+
+.webview_data/
+.venv/
+_desativadas/__pycache__/
+config/remote_token.txt
+
+# ── G1 local data (never commit) ───────────────────────────────────
+models/
+.panel_profile/
+memory/licoes.jsonl
+config/*.json
+!config/api_keys.json.example
+*.bak
+pip.log
+r2.txt
+
+core/prompt.local.txt
+PLANO-G1.md
+design/

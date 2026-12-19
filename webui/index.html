@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<title>G1</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-state="SLEEPING">
+
+<header class="top">
+  <div class="name">G1</div>
+  <div class="pill" id="pill"><b></b><span id="stateText">A iniciar…</span></div>
+  <button class="icon-btn" id="histBtn" title="Histórico" aria-label="Histórico">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+  </button>
+</header>
+
+<canvas id="orb" width="840" height="840" aria-hidden="true"></canvas>
+
+<section class="talk" id="talk" aria-live="polite">
+  <div class="you" id="youLine"></div>
+  <div class="g1" id="g1Line"></div>
+  <div class="task" id="taskLine"></div>
+</section>
+
+<!-- content card (show_content) -->
+<section class="card hidden" id="contentCard">
+  <div class="card-head"><h2 id="contentTitle"></h2><button class="close" data-close="contentCard" aria-label="Fechar">✕</button></div>
+  <div class="card-body" id="contentBody"></div>
+</section>
+
+<!-- history sheet -->
+<section class="card sheet hidden" id="histCard">
+  <div class="card-head"><h2>Histórico</h2><button class="close" data-close="histCard" aria-label="Fechar">✕</button></div>
+  <div class="card-body" id="histBody"></div>
+</section>
+
+<!-- settings sheet -->
+<section class="card sheet hidden" id="setCard">
+  <div class="card-head"><h2>Definições</h2><button class="close" data-close="setCard" aria-label="Fechar">✕</button></div>
+  <div class="card-body list">
+    <label class="row"><span>O teu nome</span><input id="setUser" type="text" maxlength="40"></label>
+    <label class="row"><span>Voz</span><select id="setVoice"></select></label>
+    <label class="row"><span>Microfone</span><select id="setMic"></select></label>
+    <label class="row"><span>Acordar com "Ei G1"</span><input id="setWake" type="checkbox" class="switch"></label>
+    <div class="row note" id="setNote"></div>
+  </div>
+</section>
+
+<!-- confirmation sheet -->
+<div class="scrim hidden" id="confirmScrim">
+  <section class="card confirm" role="alertdialog" aria-labelledby="confTitle">
+    <h2 id="confTitle"></h2>
+    <p id="confDetail"></p>
+    <div class="btns">
+      <button class="btn" id="confNo">Cancelar</button>
+      <button class="btn tint" id="confYes">Confirmar</button>
+    </div>
+  </section>
+</div>
+
+<!-- setup (no API key) -->
+<div class="scrim setup hidden" id="setup">
+  <section class="card confirm">
+    <h2>Olá. Falta só a chave.</h2>
+    <p>O G1 usa o Gemini para conversar. Cria uma chave grátis em <a href="#" id="keyLink">aistudio.google.com</a> e cola-a aqui. Fica guardada só neste computador.</p>
+    <input id="keyInput" type="password" placeholder="Chave Gemini (AIza…)" autocomplete="off" spellcheck="false">
+    <div class="err" id="keyErr"></div>
+    <div class="btns"><button class="btn tint wide" id="keySave">Começar</button></div>
+  </section>
+</div>
+
+<!-- transform mode: full-screen HUD with the hologram -->
+<section id="hud" class="hud hidden" aria-hidden="true">
+  <canvas id="holo"></canvas>
+  <div class="hud-corner tl"></div><div class="hud-corner tr"></div><div class="hud-corner bl"></div><div class="hud-corner br"></div>
+  <div class="hud-top"><span class="hud-name">G1</span><span id="hudState">ONLINE</span><span id="hudClock"></span></div>
+  <div class="hud-assemble" id="hudAssemble">ASSEMBLING… <b id="hudPct">0%</b></div>
+  <div class="hud-log" id="hudLog"></div>
+  <div class="hud-say"><div id="hudYou"></div><div id="hudG1"></div></div>
+  <div class="cam hidden" id="cam"><img id="camImg" alt=""><span class="cam-label">● CÂMARA</span><button class="cam-x" id="camX" title="Fechar câmara">✕</button></div>
+  <div class="hud-panel hidden" id="hudPanel"><span class="hud-panel-label" id="hudPanelLabel"></span></div>
+  <div class="hud-hint">Esc · "G1, destransforma"</div>
+</section>
+
+<footer class="bar">
+  <button class="icon-btn" id="gearBtn" title="Definições" aria-label="Definições">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+  </button>
+  <input id="textIn" type="text" placeholder="Escreve ou fala com o G1…" autocomplete="off">
+  <button class="mic" id="micBtn" title="Silenciar microfone" aria-label="Microfone">
+    <svg class="on" width="20" height="20" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3" fill="#000"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" stroke="#000" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+    <svg class="off" width="20" height="20" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3" fill="#ff453a"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" stroke="#ff453a" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M4 4l16 16" stroke="#ff453a" stroke-width="2.2" stroke-linecap="round"/></svg>
+  </button>
+</footer>
+
+<script src="orb.js"></script>
+<script src="holo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="G1">
+<title>G1</title>
+<style>
+  :root { color-scheme: dark; --accent: #0A84FF; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff;
+    font: 17px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
+  header { padding: 18px 4px 8px; font-weight: 600; font-size: 20px; }
+  #log { flex: 1; overflow-y: auto; padding: 8px 4px; }
+  .me { color: rgba(235,235,245,.6); margin: 14px 0 4px; }
+  .g1 { font-size: 22px; line-height: 1.35; margin: 0 0 10px; }
+  form { display: flex; gap: 8px; padding: 10px 0 14px; }
+  input { flex: 1; min-height: 44px; border-radius: 22px; border: 0; padding: 0 16px;
+    background: rgba(118,118,128,.24); color: #fff; font-size: 17px; }
+  button { min-width: 44px; min-height: 44px; border-radius: 22px; border: 0; padding: 0 16px;
+    background: var(--accent); color: #fff; font-size: 17px; font-weight: 600; }
+  button:active { transform: scale(.96); }
+  .hint { color: rgba(235,235,245,.6); font-size: 15px; }
+  header { display: flex; align-items: center; gap: 10px; }
+  header .tab { margin-left: auto; min-height: 34px; font-size: 15px; padding: 0 14px; background: rgba(118,118,128,.24); }
+  #pc { display: none; flex: 1; flex-direction: column; gap: 8px; min-height: 0; }
+  body.pc #pc { display: flex; } body.pc #log, body.pc #f { display: none; }
+  #wrap { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #111; border-radius: 12px; touch-action: none; }
+  #scr { width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; will-change: transform; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .z1 { display: none; position: fixed; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); z-index: 4;
+    min-height: 32px; font-size: 13px; padding: 0 12px; background: rgba(10,132,255,.85); }
+  body.pc.zoomed .z1 { display: block; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 10px; }
+  .row button { flex: 1; min-width: 60px; font-size: 15px; padding: 0 8px; background: rgba(118,118,128,.24); }
+  .row input { min-width: 0; }
+  #live { width: 8px; height: 8px; border-radius: 50%; background: #ff453a; display: none; }
+  body.pc #live { display: inline-block; }
+  /* phone on its side: the PC screen fills everything, controls float on top */
+  @media (orientation: landscape) {
+    body.pc { padding: 0; }
+    body.pc header { position: fixed; top: 6px; right: max(8px, env(safe-area-inset-right)); z-index: 3; padding: 0; font-size: 0; }
+    body.pc header .tab { font-size: 13px; min-height: 30px; opacity: .55; }
+    body.pc #pc { position: fixed; inset: 0; gap: 0; }
+    body.pc #wrap { border-radius: 0; background: #000; }
+    body.pc #pc .row { position: fixed; bottom: max(6px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+      width: min(560px, 70vw); padding: 0; gap: 4px; opacity: .35; transition: opacity .2s; z-index: 3; }
+    body.pc #pc .row:first-of-type { bottom: calc(max(6px, env(safe-area-inset-bottom)) + 46px); }
+    body.pc #pc .row:hover, body.pc #pc .row:focus-within, body.pc #pc .row:active { opacity: .95; }
+    body.pc #pc .row button, body.pc #pc .row input { min-height: 38px; }
+    body.pc.hide-ui #pc .row, body.pc.hide-ui header { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>G1 <span id="live" title="A ver o PC"></span><button class="tab" id="tab" type="button">Ver PC</button></header>
+<div id="log"><p class="hint" id="hint"></p></div>
+<form id="f">
+  <input id="t" autocomplete="off" enterkeyhint="send" placeholder="Fala ou escreve">
+  <button>Enviar</button>
+</form>
+<section id="pc">
+  <div id="wrap"><img id="scr" alt="Ecrã do PC" draggable="false"></div><button type="button" id="z1" class="z1">1:1</button>
+  <div class="row">
+    <button type="button" data-k="esc">Esc</button><button type="button" data-k="enter">Enter</button>
+    <button type="button" data-k="backspace">⌫</button><button type="button" data-k="win">⊞</button>
+    <button type="button" id="right">Clique dir.</button>
+  </div>
+  <form class="row" id="kf"><input id="kt" autocomplete="off" placeholder="Escrever no PC" enterkeyhint="send"><button>OK</button></form>
+</section>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let token = localStorage.getItem('g1token') || '';
+  const log = $('log');
+  function line(cls, text) { const p = document.createElement('p'); p.className = cls; p.textContent = text; log.appendChild(p); log.scrollTop = 1e9; return p; }
+  function say(text) {
+    try { const u = new SpeechSynthesisUtterance(text); u.lang = 'pt-PT'; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {}
+  }
+  $('hint').textContent = token ? 'Toca no microfone do teclado para falar.' : 'Cola a chave do G1 (está no PC em config/remote_token.txt) e carrega Enviar.';
+  $('t').placeholder = token ? 'Fala ou escreve' : 'Chave do G1';
+  $('f').onsubmit = async (e) => {
+    e.preventDefault();
+    const text = $('t').value.trim(); if (!text) return;
+    $('t').value = '';
+    if (!token) {
+      token = text; localStorage.setItem('g1token', token);
+      $('t').placeholder = 'Fala ou escreve'; $('hint').textContent = 'Chave guardada. Toca no microfone do teclado para falar.';
+      return;
+    }
+    line('me', text);
+    const p = line('g1', '…');
+    try {
+      const r = await fetch('/ask', { method: 'POST', headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      if (r.status === 401) { localStorage.removeItem('g1token'); token = ''; p.textContent = 'Chave errada. Cola outra vez.'; $('t').placeholder = 'Chave do G1'; return; }
+      const j = await r.json(); p.textContent = j.reply || '—'; say(p.textContent);
+    } catch (err) { p.textContent = 'Sem ligação ao PC. O Tailscale está ligado?'; }
+  };
+  // ── ver e controlar o PC ──
+  let viewing = false, rightNext = false, busy = false;
+  const scr = $('scr');
+  // live MJPEG stream from the PC (one connection, frames pushed when the screen changes)
+  let streamW = 0;
+  function frame(force) {
+    if (!viewing) { if (scr.src) { scr.removeAttribute('src'); streamW = 0; } return; }
+    const want = (typeof zoom !== 'undefined' && zoom > 1.6) ? 1920 : 1280;
+    if (!force && streamW === want) return;
+    streamW = want;
+    scr.src = '/stream?w=' + want + '&k=' + encodeURIComponent(token) + '&_=' + Date.now();
+  }
+  function grab() { frame(false); return Promise.resolve(); }
+  scr.onerror = () => { if (viewing) setTimeout(() => frame(true), 1500); };
+  function send(ev) { return fetch('/input', { method: 'POST', headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(ev) }).catch(() => {}); }
+  function pos(e) {
+    const r = scr.getBoundingClientRect(), iw = scr.naturalWidth || 16, ih = scr.naturalHeight || 9;
+    const s = Math.min(r.width / iw, r.height / ih), w = iw * s, h = ih * s;
+    const x0 = r.left + (r.width - w) / 2, y0 = r.top + (r.height - h) / 2;
+    return { x: (e.clientX - x0) / w, y: (e.clientY - y0) / h };
+  }
+  // ── gestures: 1 finger = click / scroll (or pan when zoomed), 2 fingers = pinch zoom + pan ──
+  const wrap = $('wrap');
+  let zoom = 1, tx = 0, ty = 0, pinch = null, multi = false;
+  const pts = new Map();
+  function apply() {
+    const W = wrap.clientWidth, H = wrap.clientHeight;
+    zoom = Math.max(1, Math.min(6, zoom));
+    tx = Math.min(0, Math.max(W - W * zoom, tx)); ty = Math.min(0, Math.max(H - H * zoom, ty));
+    scr.style.transform = zoom > 1.001 ? `translate(${tx}px,${ty}px) scale(${zoom})` : '';
+    document.body.classList.toggle('zoomed', zoom > 1.001);
+  }
+  function resetZoom() { zoom = 1; tx = ty = 0; apply(); frame(false); }
+  $('z1').onclick = resetZoom;
+  const local = (e) => { const r = wrap.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  let down = null, lastTap = 0;
+  wrap.addEventListener('pointerdown', (e) => {
+    wrap.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, local(e));
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: zoom, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, tx, ty };
+      multi = true; down = null;
+    } else if (pts.size === 1) {
+      multi = false;
+      down = { x: e.clientX, y: e.clientY, sy: e.clientY, p: pos(e), moved: 0, tx, ty };
+    }
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, local(e));
+    if (pinch && pts.size >= 2) {
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const nz = Math.max(1, Math.min(6, pinch.z * d / pinch.d));
+      // keep the content under the fingers' midpoint in place, then follow the midpoint
+      tx = mx - (pinch.mx - pinch.tx) * (nz / pinch.z);
+      ty = my - (pinch.my - pinch.ty) * (nz / pinch.z);
+      zoom = nz; apply();
+      return;
+    }
+    if (!down) return;
+    const dx = e.clientX - down.x, dy = e.clientY - down.y;
+    if (zoom > 1.001) {                       // zoomed: one finger pans the view
+      if (Math.abs(dx) + Math.abs(dy) > 8) down.moved = 1;
+      tx = down.tx + dx; ty = down.ty + dy; apply();
+    } else {                                  // not zoomed: one finger scrolls the PC
+      const sy = e.clientY - down.sy;
+      if (Math.abs(sy) > 24) { send({ t: 'scroll', x: down.p.x, y: down.p.y, dy: sy > 0 ? 2 : -2 }); down.sy = e.clientY; down.moved = 1; }
+    }
+  });
+  function lift(e) {
+    pts.delete(e.pointerId);
+    if (pts.size < 2) pinch = null;
+    if (pts.size > 0) return;
+    const d = down; down = null;
+    if (multi) { multi = false; if (zoom > 1.3) grab(); return; }
+    if (!d || d.moved || d.p.x < 0 || d.p.x > 1 || d.p.y < 0 || d.p.y > 1) return;
+    const now = Date.now();
+    if (rightNext) { send({ t: 'right', ...d.p }); rightNext = false; $('right').style.background = ''; }
+    else if (now - lastTap < 350) send({ t: 'dbl', ...d.p });
+    else send({ t: 'click', ...d.p });
+    lastTap = now;
+  }
+  wrap.addEventListener('pointerup', lift);
+  wrap.addEventListener('pointercancel', lift);
+  addEventListener('resize', apply);
+  $('right').onclick = () => { rightNext = !rightNext; $('right').style.background = rightNext ? 'var(--accent)' : ''; };
+  document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => send({ t: 'key', key: b.dataset.k }));
+  $('kf').onsubmit = (e) => { e.preventDefault(); const v = $('kt').value; if (!v) return; $('kt').value = ''; send({ t: 'type', text: v }); };
+  $('tab').onclick = () => {
+    if (!token) { alert('Cola primeiro a chave do G1.'); return; }
+    viewing = !viewing; document.body.classList.toggle('pc', viewing);
+    $('tab').textContent = viewing ? 'Conversa' : 'Ver PC';
+    frame(true);
+  };
+  // landscape: three-finger tap hides/shows the floating controls
+  wrap.addEventListener('touchstart', (e) => { if (e.touches.length === 3) { document.body.classList.toggle('hide-ui'); e.preventDefault(); } }, { passive: false });
+  
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { viewing = false; frame(); document.body.classList.remove('pc'); $('tab').textContent = 'Ver PC'; } });
+</script>
+</body>
+</html>
